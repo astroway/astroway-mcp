@@ -6,7 +6,7 @@ export function capOutputDepth(s: any, max: number, depth = 0): any {
   if (!s || typeof s !== 'object' || Array.isArray(s)) return s;
   const nested = s.type === 'object' || 'properties' in s || s.type === 'array' || 'items' in s;
   if (depth >= max && nested) {
-    const out: Record<string, unknown> = { type: s.type ?? 'object' };
+    const out: Record<string, unknown> = { type: s.type ?? ('items' in s ? 'array' : 'object') };
     if (s.nullable) out.nullable = true;
     if (s.description) out.description = s.description;
     return out;

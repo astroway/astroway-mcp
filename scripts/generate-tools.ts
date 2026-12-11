@@ -56,6 +56,8 @@ interface GeneratedTool {
   schemaKind: SchemaKind;
   group: string;
   cost?: number;
+  /** Set on a merged tool whose members cost different amounts: the cheapest; cost is the dearest. */
+  costMin?: number;
   tier?: string;
   /** Component name for typedSchemaKind — references an entry in TYPED_SCHEMAS map. */
   typedRef?: string;
@@ -570,7 +572,6 @@ async function main(): Promise<void> {
   const fam = mergeFamilies(tools as any, { ...components, ...syntheticComponents } as any);
   Object.assign(syntheticComponents, fam.synthetic);
   const familyTools = fam.tools as unknown as GeneratedTool[];
-  for (const name of Object.keys(fam.aliases)) delete outputZodByTool[familyTools.find((t) => t.prefixedName === name)!.name];
   console.log(`[generate-tools] families: ${Object.keys(fam.aliases).length} tools now one-release aliases`);
 
   // Dedupe by tool name (sanitized path).
@@ -660,6 +661,8 @@ export interface GeneratedTool {
   schemaKind: SchemaKind;
   group: string;
   cost?: number;
+  /** Set on a merged tool whose members cost different amounts: the cheapest; cost is the dearest. */
+  costMin?: number;
   tier?: string;
   typedRef?: string;
   title?: string;
@@ -756,7 +759,10 @@ function relaxTimePatterns(schema: unknown): unknown {
   return out;
 }
 
-main().catch((err) => {
-  console.error('[generate-tools] FAILED:', err);
-  process.exit(1);
-});
+// Only when run, not when a test imports derivePrefix: the import fetched the live spec and wrote files (Codex 11.12).
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch((err) => {
+    console.error('[generate-tools] FAILED:', err);
+    process.exit(1);
+  });
+}

@@ -223,6 +223,8 @@ if (cli.mode === 'call') {
     process.stderr.write(`Invalid --json: ${(e as Error).message}\n`);
     process.exit(1);
   }
+  /* The MCP shape of a body-wrapped tool ({"body": {...}}) works here too (Codex 11.12). */
+  if (Object.keys(body).length === 1 && body.body && typeof body.body === 'object' && !Array.isArray(body.body)) body = body.body as Record<string, unknown>;
   const p = applyPathParams(endpoint, findToolPathParams(cli.toolName ?? ''), body);
   if (p.missing.length > 0) {
     process.stderr.write(`Missing required path parameter(s): ${p.missing.join(', ')}\n`);

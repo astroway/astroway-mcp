@@ -98,7 +98,7 @@ export function listTools(filter: string | undefined): void {
     const head = t.title && t.title !== displayName ? `${displayName} — ${t.title}` : displayName;
     process.stdout.write(`${head}\n`);
     if (!flat) process.stdout.write(`  flat alias: ${t.name}\n`);
-    if (t.cost !== undefined) process.stdout.write(`  cost: ${t.cost} credits${t.tier ? ` (${t.tier})` : ''}\n`);
+    if (t.cost !== undefined) process.stdout.write(`  cost: ${t.costMin !== undefined ? `${t.costMin}-` : ''}${t.cost} credits${t.tier ? ` (${t.tier}${t.costMin !== undefined ? ' at most' : ''})` : ''}\n`);
     process.stdout.write(`  endpoint: ${t.endpoint}\n`);
   }
   // Built-ins (already namespaced — naming unchanged in v0.9)

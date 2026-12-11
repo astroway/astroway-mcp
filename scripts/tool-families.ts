@@ -90,6 +90,7 @@ export function mergeFamilies(
     if (flat) {
       // Flat bodies merge into one flat object, so the tool keeps plain arguments instead of a body wrapper.
       const req = all.map((r) => components[r]!.required ?? []);
+      if (req.length === 0) throw new Error(`tool family ${f.name}: no member has a resolved input schema`);
       synthetic[compName] = {
         type: 'object',
         properties: Object.assign({}, ...all.map((r) => components[r]!.properties), params.properties),
@@ -102,6 +103,10 @@ export function mergeFamilies(
     const costs = members.map((m) => m.cost).filter((c): c is number => typeof c === 'number');
     const cost = costs.length ? `${Math.min(...costs)}${Math.max(...costs) > Math.min(...costs) ? `-${Math.max(...costs)}` : ''} credits` : '';
     const first = members[0]!;
+    /* The CLI and clients show one price and tier: the dearest member's, with the cheapest alongside (Codex 11.12: chart
+       is 20 credits on TIER_2, the family showed 10 on TIER_1). */
+    const dearest = members.reduce((a, m) => ((m.cost ?? -1) > (a.cost ?? -1) ? m : a), first);
+    const inBody = !flat;
     const merged: FamilyTool = {
       ...first,
       name: f.name,
@@ -112,10 +117,13 @@ export function mergeFamilies(
       pathParams: f.params.map((p) => p.name),
       typedRef: compName,
       schemaKind: 'typed',
-      cost: costs.length ? Math.min(...costs) : undefined,
+      cost: costs.length ? Math.max(...costs) : undefined,
+      costMin: costs.length && Math.min(...costs) < Math.max(...costs) ? Math.min(...costs) : undefined,
+      tier: dearest.tier,
       hasOutput: false,
       description: [
         f.intro,
+        ...(inBody ? [`Every argument goes inside body, ${f.params.map((p) => p.name).join(' and ')} included: {"body": {${f.params.map((p) => `"${p.name}": ...`).join(', ')}, ...}}.`] : []),
         ...f.params.map((p, i) => `${p.name}: ${[...values[i]!].sort().join(', ')}.`),
         `\n[Group: ${f.group ?? first.group}]`,
         `[Endpoint: POST /v1${f.endpoint}]`,
@@ -127,16 +135,10 @@ export function mergeFamilies(
       const fixed = Object.fromEntries(f.match.exec(m.endpoint)!.slice(1).map((v, i) => [f.params[i]!.name, v]));
       aliases[m.prefixedName] = fixed;
       const costLine = m.description.match(/\[Cost: [^\]]*\]/)?.[0] ?? '[Cost: see your plan — endpoint not in the public credit manifest]';
-      m.description = `Deprecated, removed in the next release: call ${f.prefixedName} with ${Object.entries(fixed).map(([k, v]) => `${k} "${v}"`).join(' and ')}.\n[Endpoint: POST /v1${m.endpoint}]\n${costLine}`;
+      const args = Object.entries(fixed).map(([k, v]) => `${inBody ? 'body.' : ''}${k} "${v}"`).join(' and ');
+      m.description = `Deprecated, removed in the next release: call ${f.prefixedName} (${f.name} with MCP_FLAT_TOOLS=1) with ${args}.\n[Endpoint: POST /v1${m.endpoint}]\n${costLine}`;
+      // The alias keeps its own input and output schemas: an old call is validated and answered exactly as before (Codex 11.12).
       m.deprecatedFor = f.prefixedName;
-      // Old calls already send { body: {...} } (the bodies are allOf, so the server wraps them): the loose generic
-      // shape accepts them unchanged and costs a few bytes instead of the full schema and output schema per alias.
-      // A flat body is sent as plain arguments, so that alias keeps its schema; only the output schema goes.
-      if (!m.typedRef || !isFlat(components[m.typedRef] ?? {})) {
-        m.schemaKind = 'generic';
-        delete m.typedRef;
-      }
-      m.hasOutput = false;
     }
     out = [...out, merged];
   }

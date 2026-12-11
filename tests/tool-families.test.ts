@@ -31,10 +31,13 @@ describe('tool families (Glimind 01.12)', () => {
 
   it('members stay as one-line aliases that name their replacement; others are untouched', () => {
     const alias = r.tools.find((t) => t.endpoint === '/vedic/dashas/shoola/maha')!;
-    expect(alias.description.split('\n')[0]).toBe('Deprecated, removed in the next release: call astroway_vedic_dashas with system "shoola" and level "maha".');
+    expect(alias.description.split('\n')[0]).toBe('Deprecated, removed in the next release: call astroway_vedic_dashas (vedic_dashas with MCP_FLAT_TOOLS=1) with body.system "shoola" and body.level "maha".');
     expect(alias.description).toContain('[Endpoint: POST /v1/vedic/dashas/shoola/maha]');
     expect(alias.deprecatedFor).toBe('astroway_vedic_dashas');
-    expect([alias.schemaKind, alias.typedRef, alias.hasOutput]).toEqual(['generic', undefined, false]);
+    // Codex 11.12: the alias keeps its schemas, so an old call is validated and gets structuredContent as before.
+    expect([alias.typedRef, alias.hasOutput]).toEqual(['ShoolaInput', true]);
+    const merged = r.tools.find((t) => t.name === 'vedic_dashas')!;
+    expect(merged.description).toContain('Every argument goes inside body, system and level included');
     expect(r.aliases['astroway_vedic_dashas_vimshottari_antar']).toEqual({ system: 'vimshottari', level: 'antar' });
     expect(r.tools.find((t) => t.endpoint === '/vedic/chart')!.description).toBe('long text\n[Cost: 20 credits (Standard)]');
   });
@@ -59,6 +62,7 @@ describe('tool families (Glimind 01.12)', () => {
     expect(Object.keys(schema.properties).sort()).toEqual(['birthDate', 'feature', 'lang', 'name', 'system']);
     expect(schema.required).toEqual(['system', 'feature', 'name', 'birthDate']);
     const alias = n.tools.find((t) => t.endpoint === '/numerology/vedic/chart')!;
-    expect([alias.schemaKind, alias.typedRef, alias.hasOutput]).toEqual([undefined, 'Chart', false]);
+    expect([alias.schemaKind, alias.typedRef, alias.hasOutput]).toEqual([undefined, 'Chart', true]);
+    expect(alias.description.split('\n')[0]).toContain('with system "vedic" and feature "chart"');
   });
 });
