@@ -18,7 +18,10 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { jsonSchemaToZod } from 'json-schema-to-zod';
+import { mergeFamilies } from './tool-families.ts';
+import { capOutputDepth, OUTPUT_DEPTH } from './output-depth.ts';
 
+const KEEP_KEYLESS = new Set(['/agent/tools']);
 const OPENAPI_URL = process.env.ASTROWAY_OPENAPI_URL ?? 'https://api.astroway.info/v1/openapi.json';
 const COSTS_URL = process.env.ASTROWAY_COSTS_URL ?? 'https://api.astroway.info/v1/public/endpoint-costs';
 
@@ -58,6 +61,8 @@ interface GeneratedTool {
   typedRef?: string;
   /** Human-readable label (from OpenAPI op.summary) — falls back to name at registration. */
   title?: string;
+  /** Set on a one-release alias: the merged tool that replaces it. */
+  deprecatedFor?: string;
   /** MCP tool annotations — see classifyAnnotations() for group rules. */
   annotations: ToolAnnotations;
   /**
@@ -422,7 +427,9 @@ async function main(): Promise<void> {
       skippedReason['system-group'] = (skippedReason['system-group'] ?? 0) + 1;
       continue;
     }
-    if (!op.security || op.security.length === 0) {
+    /* Keyless public routes mostly duplicate a keyed one, but /agent/tools went keyless in C3.4 (api 2.36x) and has
+       no keyed twin, so the rule dropped it from the catalogue. */
+    if ((!op.security || op.security.length === 0) && !KEEP_KEYLESS.has(path)) {
       skippedReason['public-no-auth'] = (skippedReason['public-no-auth'] ?? 0) + 1;
       continue;
     }
@@ -550,7 +557,7 @@ async function main(): Promise<void> {
       // Emitted objects stay closed here (Zod v4 → additionalProperties:false); the inferred
       // schema only lists a subset of real response fields, so index.ts#deepOpenOutput reopens
       // every object at registration time. Don't add .catchall here — reopening is centralised.
-      const src = jsonSchemaToZod(dataSchema as any);
+      const src = jsonSchemaToZod(capOutputDepth(dataSchema, OUTPUT_DEPTH) as any);
       outputZodByTool[t.name] = src;
     } catch (e: any) {
       console.warn(`[generate-tools] output-schema convert failed for ${t.name}: ${e?.message}`);
@@ -559,9 +566,16 @@ async function main(): Promise<void> {
     }
   }
 
+  // Families of near-duplicates become one tool with the varying path segments as parameters (tool-families.ts).
+  const fam = mergeFamilies(tools as any, { ...components, ...syntheticComponents } as any);
+  Object.assign(syntheticComponents, fam.synthetic);
+  const familyTools = fam.tools as unknown as GeneratedTool[];
+  for (const name of Object.keys(fam.aliases)) delete outputZodByTool[familyTools.find((t) => t.prefixedName === name)!.name];
+  console.log(`[generate-tools] families: ${Object.keys(fam.aliases).length} tools now one-release aliases`);
+
   // Dedupe by tool name (sanitized path).
   const seen = new Map<string, GeneratedTool>();
-  for (const t of tools) {
+  for (const t of familyTools) {
     if (!seen.has(t.name)) seen.set(t.name, t);
   }
   const unique = Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
@@ -649,6 +663,8 @@ export interface GeneratedTool {
   tier?: string;
   typedRef?: string;
   title?: string;
+  /** Set on a one-release alias: the merged tool that replaces it. */
+  deprecatedFor?: string;
   annotations: ToolAnnotations;
   hasOutput?: boolean;
 }

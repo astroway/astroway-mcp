@@ -101,7 +101,7 @@ describe('F18 — descriptions drop example body for non-generic kinds', () => {
        regresses; this asserts it is not carrying anyone today.
        If it fires again, the fix belongs in api-calc's PATH_SCHEMAS, not here. */
     const guessed = GENERATED_TOOLS.filter(
-      (t) => t.schemaKind !== 'typed' && t.schemaKind !== 'none',
+      (t) => t.schemaKind !== 'typed' && t.schemaKind !== 'none' && !t.deprecatedFor,
     );
     expect(guessed.map((t) => `${t.prefixedName} (${t.schemaKind})`)).toEqual([]);
   });

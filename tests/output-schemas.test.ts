@@ -43,8 +43,10 @@ describe('OUTPUT_SCHEMAS export', () => {
 
 describe('hasOutput coverage', () => {
   it('≥97% of generated tools have an output schema', () => {
-    const total = GENERATED_TOOLS.length;
-    const withOutput = GENERATED_TOOLS.filter((t) => t.hasOutput).length;
+    // One-release aliases of a merged family drop their schemas on purpose (scripts/tool-families.ts).
+    const live = GENERATED_TOOLS.filter((t) => !t.deprecatedFor);
+    const total = live.length;
+    const withOutput = live.filter((t) => t.hasOutput).length;
     const ratio = withOutput / total;
     expect(ratio).toBeGreaterThanOrEqual(0.97);
   });
