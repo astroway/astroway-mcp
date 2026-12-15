@@ -18,6 +18,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { jsonSchemaToZod } from 'json-schema-to-zod';
+import { dedupeDescriptions } from './dedupe-descriptions.ts';
 import { mergeFamilies } from './tool-families.ts';
 import { capOutputDepth, OUTPUT_DEPTH } from './output-depth.ts';
 
@@ -598,7 +599,7 @@ async function main(): Promise<void> {
       // Resolve $refs in nested schemas: json-schema-to-zod doesn't follow $refs by default.
       // We pass the full doc so it can resolve them via the resolveAllRefs/inline option.
       // Strategy: replace any nested $ref pointing to components.schemas/X with the inlined component.
-      const inlined = relaxTimePatterns(inlineRefs(comp, allComponents as any));
+      const inlined = dedupeDescriptions(relaxTimePatterns(inlineRefs(comp, allComponents as any)));
       const zodSrc = jsonSchemaToZod(inlined as any);
       componentZod[compName] = zodSrc;
     } catch (e: any) {
