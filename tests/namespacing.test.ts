@@ -145,7 +145,7 @@ describe('derivePrefix — the separator must not decide a tool name', () => {
       'astroway_chinese_zodiac_animal',
       'astroway_ziwei_full_chart',
       'astroway_tarot_rider_waite_daily',
-      'astroway_numerology_kabbalistic_life_path',
+      'astroway_numerology_calculate', // the per-system names went in 1.8.0, announced in 1.7
       'astroway_hellenistic_hand_bounds',
       'astroway_western_chart',
     ]) {

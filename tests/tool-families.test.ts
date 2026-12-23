@@ -29,16 +29,11 @@ describe('tool families (Glimind 01.12)', () => {
     expect(schema.allOf.slice(1)).toEqual([{ $ref: '#/components/schemas/ShoolaInput' }]);
   });
 
-  it('members stay as one-line aliases that name their replacement; others are untouched', () => {
-    const alias = r.tools.find((t) => t.endpoint === '/vedic/dashas/shoola/maha')!;
-    expect(alias.description.split('\n')[0]).toBe('Deprecated, removed in the next release: call astroway_vedic_dashas (vedic_dashas with MCP_FLAT_TOOLS=1) with body.system "shoola" and body.level "maha".');
-    expect(alias.description).toContain('[Endpoint: POST /v1/vedic/dashas/shoola/maha]');
-    expect(alias.deprecatedFor).toBe('astroway_vedic_dashas');
-    // Codex 11.12: the alias keeps its schemas, so an old call is validated and gets structuredContent as before.
-    expect([alias.typedRef, alias.hasOutput]).toEqual(['ShoolaInput', true]);
-    const merged = r.tools.find((t) => t.name === 'vedic_dashas')!;
+  it('members leave the catalogue, the merged tool says where its arguments go; others are untouched', () => {
+    expect(r.tools.map((t) => t.endpoint).sort()).toEqual(['/vedic/chart', '/vedic/dashas/{system}/{level}']);
+    expect(r.replaced).toHaveLength(3);
+    expect(r.replaced).toContain('astroway_vedic_dashas_shoola_maha');
     expect(merged.description).toContain('Every argument goes inside body, system and level included');
-    expect(r.aliases['astroway_vedic_dashas_vimshottari_antar']).toEqual({ system: 'vimshottari', level: 'antar' });
     expect(r.tools.find((t) => t.endpoint === '/vedic/chart')!.description).toBe('long text\n[Cost: 20 credits (Standard)]');
   });
 
@@ -47,10 +42,13 @@ describe('tool families (Glimind 01.12)', () => {
     const p = applyPathParams(t.endpoint, t.pathParams, { system: 'yogini', level: 'antar', date: '1990-05-15', latitude: 50.45 });
     expect(p.endpoint).toBe('/vedic/dashas/yogini/antar');
     expect(p.rest).toEqual({ date: '1990-05-15', latitude: 50.45 });
-    expect(GENERATED_TOOLS.filter((x) => x.deprecatedFor === 'astroway_vedic_dashas').length).toBe(60);
+    // every system and level of the removed 60 tools is still reachable through the enum
+    expect(GENERATED_TOOLS.filter((x) => /^\/vedic\/dashas\/[a-z]+\/(maha|antar|pratyantar|sookshma|prana)$/.test(x.endpoint))).toEqual([]);
+    expect(t.description).toContain('system: ashtottari, chara, dwadashottari, kalachakra, panchottari, shatabdika, shodashottari, shoola, sthira, tribhagi, vimshottari, yogini.');
+    expect(t.description).toContain('level: antar, maha, prana, pratyantar, sookshma.');
   });
 
-  it('flat bodies merge flat, and their aliases keep the schema old calls fill', () => {
+  it('flat bodies merge flat', () => {
     const flat = {
       NameDate: { type: 'object', properties: { name: {}, birthDate: {} }, required: ['name', 'birthDate'] },
       Chart: { type: 'object', properties: { name: {}, birthDate: {}, lang: {} }, required: ['name', 'birthDate'] },
@@ -61,8 +59,6 @@ describe('tool families (Glimind 01.12)', () => {
     const schema = n.synthetic['Family_numerology_calculate'] as any;
     expect(Object.keys(schema.properties).sort()).toEqual(['birthDate', 'feature', 'lang', 'name', 'system']);
     expect(schema.required).toEqual(['system', 'feature', 'name', 'birthDate']);
-    const alias = n.tools.find((t) => t.endpoint === '/numerology/vedic/chart')!;
-    expect([alias.schemaKind, alias.typedRef, alias.hasOutput]).toEqual([undefined, 'Chart', true]);
-    expect(alias.description.split('\n')[0]).toContain('with system "vedic" and feature "chart"');
+    expect(n.tools.map((t) => t.endpoint)).toEqual(['/numerology/{system}/{feature}']);
   });
 });

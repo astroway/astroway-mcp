@@ -1,6 +1,6 @@
 /* Glimind 01.12 measured the vedic catalogue at ~181k tokens, 60 of its tools being 12 dasha systems x 5 levels with
    the same input (numerology: 5 systems x 11 numbers). Max decided 01.12: one tool with the varying parts as
-   parameters; the old names stay one release as deprecated aliases, then go. */
+   parameters; the old names were deprecated aliases in 1.7 and are gone since 1.8. */
 
 export interface FamilyTool {
   name: string;
@@ -65,9 +65,9 @@ export function mergeFamilies(
   tools: FamilyTool[],
   components: Record<string, Schema>,
   families: Family[] = FAMILIES,
-): { tools: FamilyTool[]; synthetic: Record<string, Schema>; aliases: Record<string, Record<string, string>> } {
+): { tools: FamilyTool[]; synthetic: Record<string, Schema>; replaced: string[] } {
   const synthetic: Record<string, Schema> = {};
-  const aliases: Record<string, Record<string, string>> = {};
+  const replaced: string[] = [];
   let out = [...tools];
   for (const f of families) {
     const members = out.filter((t) => f.match.test(t.endpoint));
@@ -120,7 +120,7 @@ export function mergeFamilies(
       cost: costs.length ? Math.max(...costs) : undefined,
       costMin: costs.length && Math.min(...costs) < Math.max(...costs) ? Math.min(...costs) : undefined,
       tier: dearest.tier,
-      hasOutput: false,
+      hasOutput: members.every((m) => m.hasOutput),
       description: [
         f.intro,
         ...(inBody ? [`Every argument goes inside body, ${f.params.map((p) => p.name).join(' and ')} included: {"body": {${f.params.map((p) => `"${p.name}": ...`).join(', ')}, ...}}.`] : []),
@@ -131,18 +131,11 @@ export function mergeFamilies(
       ].join('\n'),
     };
 
-    for (const m of members) {
-      const fixed = Object.fromEntries(f.match.exec(m.endpoint)!.slice(1).map((v, i) => [f.params[i]!.name, v]));
-      aliases[m.prefixedName] = fixed;
-      const costLine = m.description.match(/\[Cost: [^\]]*\]/)?.[0] ?? '[Cost: see your plan — endpoint not in the public credit manifest]';
-      const args = Object.entries(fixed).map(([k, v]) => `${inBody ? 'body.' : ''}${k} "${v}"`).join(' and ');
-      m.description = `Deprecated, removed in the next release: call ${f.prefixedName} (${f.name} with MCP_FLAT_TOOLS=1) with ${args}.\n[Endpoint: POST /v1${m.endpoint}]\n${costLine}`;
-      // The alias keeps its own input and output schemas: an old call is validated and answered exactly as before (Codex 11.12).
-      m.deprecatedFor = f.prefixedName;
-    }
-    out = [...out, merged];
+    // 1.8.0: the members are gone from the catalogue; 1.7 kept them for one release as deprecated aliases.
+    replaced.push(...members.map((m) => m.prefixedName));
+    out = [...out.filter((t) => !members.includes(t)), merged];
   }
-  return { tools: out, synthetic, aliases };
+  return { tools: out, synthetic, replaced };
 }
 
 function fieldsOf(name: string, components: Record<string, Schema>, seen = new Set<string>()): Set<string> {

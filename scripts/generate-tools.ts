@@ -64,8 +64,6 @@ interface GeneratedTool {
   typedRef?: string;
   /** Human-readable label (from OpenAPI op.summary) — falls back to name at registration. */
   title?: string;
-  /** Set on a one-release alias: the merged tool that replaces it. */
-  deprecatedFor?: string;
   /** MCP tool annotations — see classifyAnnotations() for group rules. */
   annotations: ToolAnnotations;
   /**
@@ -220,18 +218,22 @@ async function fetchCostManifest(): Promise<CostManifest> {
     console.log(`[generate-tools] fetching cost manifest from ${COSTS_URL}`);
     const res = await fetch(COSTS_URL);
     if (!res.ok) {
+      // a release without prices looks finished: the publishing job stops here and tries again the next day
+      if (process.env.CI) throw new Error(`cost manifest answered ${res.status}`);
       console.warn(`[generate-tools] cost manifest fetch failed: ${res.status}. Annotations will be skipped.`);
       return { endpoints: {} };
     }
     const json = await res.json() as { ok: boolean; data?: CostManifest };
-    if (json.ok && json.data) {
-      const count = Object.keys(json.data.endpoints).length;
+    const count = Object.keys(json.data?.endpoints ?? {}).length;
+    if (json.ok && json.data && count > 0) {
       console.log(`[generate-tools] loaded cost manifest: ${count} endpoints`);
       return json.data;
     }
+    if (process.env.CI) throw new Error('cost manifest answered without prices');
     console.warn(`[generate-tools] cost manifest invalid response. Annotations will be skipped.`);
     return { endpoints: {} };
   } catch (e: any) {
+    if (process.env.CI) throw e;
     console.warn(`[generate-tools] cost manifest unavailable: ${e?.message}. Annotations will be skipped.`);
     return { endpoints: {} };
   }
@@ -573,7 +575,12 @@ async function main(): Promise<void> {
   const fam = mergeFamilies(tools as any, { ...components, ...syntheticComponents } as any);
   Object.assign(syntheticComponents, fam.synthetic);
   const familyTools = fam.tools as unknown as GeneratedTool[];
-  console.log(`[generate-tools] families: ${Object.keys(fam.aliases).length} tools now one-release aliases`);
+  // A merged member's output schema goes with it, or the package ships 115 schemas nobody can call.
+  const withOutput = new Set(familyTools.filter((t) => t.hasOutput).map((t) => t.name));
+  for (const k of Object.keys(outputZodByTool)) if (!withOutput.has(k)) delete outputZodByTool[k];
+  // The answers differ by system and level: an open object keeps structuredContent, which every member returned.
+  for (const k of withOutput) outputZodByTool[k] ??= 'z.object({})';
+  console.log(`[generate-tools] families: ${fam.replaced.length} tools merged into ${Object.keys(fam.synthetic).length}`);
 
   // Dedupe by tool name (sanitized path).
   const seen = new Map<string, GeneratedTool>();
@@ -667,8 +674,6 @@ export interface GeneratedTool {
   tier?: string;
   typedRef?: string;
   title?: string;
-  /** Set on a one-release alias: the merged tool that replaces it. */
-  deprecatedFor?: string;
   annotations: ToolAnnotations;
   hasOutput?: boolean;
 }

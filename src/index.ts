@@ -186,7 +186,11 @@ async function callApi(
       },
       ...(isGet ? {} : { body: JSON.stringify(body) }),
     });
-    const json = (await res.json()) as { ok?: boolean; data?: unknown; error?: { code?: string; message?: string } };
+    /* Reports in Markdown or HTML, raw SVG and iCalendar are the answer itself, not JSON (until 2026-12-23 they were
+       reported as a network error, after the call was charged). */
+    const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim();
+    if (res.ok && /^(text\/|image\/svg)/.test(type)) return { text: await res.text(), structured: { contentType: type } };
+    const json = (await res.json().catch(() => ({ error: { code: `HTTP_${res.status}`, message: 'the API did not answer with JSON' } }))) as { ok?: boolean; data?: unknown; error?: { code?: string; message?: string } };
     log.debug(`← ${res.status} ${res.statusText}`);
     if (!res.ok || !json.ok) {
       const err = json.error ?? {};
@@ -509,7 +513,9 @@ function registerDiscoveryTools(): void {
       const terms = String(query).toLowerCase().split(/\s+/).filter(Boolean);
       const scored = GENERATED_TOOLS
         .map((t) => {
-          const name = (FLAT_TOOLS ? t.name : t.prefixedName).toLowerCase();
+          /* A merged tool is found by what it covers ("personal year", "yogini") as well as by its own name. */
+          const covers = (t.pathParams ?? []).map((p) => new RegExp(`^${p}: (.*)$`, 'm').exec(t.description)?.[1] ?? '');
+          const name = [FLAT_TOOLS ? t.name : t.prefixedName, ...covers].join(' ').toLowerCase();
           const desc = t.description.toLowerCase();
           let score = 0;
           for (const term of terms) {
@@ -558,7 +564,7 @@ function registerDiscoveryTools(): void {
       }
       const { apiKey, channel } = resolveAuth(extra as { authInfo?: { token?: string } } | undefined);
       const result = await callApi(p.endpoint, p.rest, apiKey, channel, tool.httpMethod ?? 'POST');
-      return { content: [{ type: 'text' as const, text: result.text }] };
+      return { content: [{ type: 'text' as const, text: result.text }], ...(result.structured === undefined ? { isError: true } : {}) };
     },
   );
 }
@@ -624,12 +630,13 @@ for (const tool of (DISCOVERY_MODE ? [] : GENERATED_TOOLS)) {
       const response: {
         content: { type: 'text'; text: string }[];
         structuredContent?: { [x: string]: unknown };
+        isError?: boolean;
       } = {
         content: [{ type: 'text' as const, text: result.text }],
       };
-      // Only attach structuredContent when the tool advertises an outputSchema —
-      // MCP clients validate structuredContent against outputSchema, so omitting
-      // both keeps error responses (text-only) from failing validation.
+      /* Without structuredContent the SDK replaces the text of a tool that has an outputSchema with its own validation
+         error, so an API error (402, 429, a bad key) reached the client with no reason. isError keeps the text. */
+      if (result.structured === undefined) response.isError = true;
       if (outputShape && result.structured && typeof result.structured === 'object' && !Array.isArray(result.structured)) {
         response.structuredContent = result.structured as { [x: string]: unknown };
       }
