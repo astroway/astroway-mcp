@@ -35,6 +35,12 @@ describe('estimateOne', () => {
     expect(r.warning).toContain('Premium');
     expect(r.warning).toContain('50%');
   });
+  it('names a free path as free instead of unknown', () => {
+    const r = estimateOne({ endpoints: {}, free: { '/translate/languages': ['*'], '/keys': ['GET'] } }, 'translate/languages');
+    expect(r).toEqual({ endpoint: '/translate/languages', found: true, cost: 0 });
+    // free only on GET, and the caller did not say which method
+    expect(estimateOne({ endpoints: {}, free: { '/keys': ['GET'] } }, '/keys').found).toBe(false);
+  });
 });
 
 describe('formatEstimate', () => {

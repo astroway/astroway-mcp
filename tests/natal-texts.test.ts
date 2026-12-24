@@ -36,9 +36,10 @@ describe('natal-texts tool identity', () => {
     expect(tool!.pathParams).toBeUndefined();
   });
 
-  it('description tells the calling agent missing keys must not be invented', () => {
+  it('description states that a missing key has no text, without instructing the model', () => {
     expect(tool!.description).toContain('`missing`');
-    expect(tool!.description).toMatch(/do not invent/i);
+    expect(tool!.description).not.toMatch(/do not (invent|guess|translate)/i);
+    expect(tool!.description).toContain('No substitute text exists for those keys');
   });
 
   it('site-key provisioning endpoints never became tools', () => {

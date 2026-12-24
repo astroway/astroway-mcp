@@ -201,7 +201,7 @@ async function callApi(
         hint = '\n\nHint: rate limit exceeded. Wait 60s or upgrade tier (call `astroway_account_status` to see current limit).';
       } else if (code === 'OUT_OF_CREDITS' || code === 'PLAN_UPGRADE_REQUIRED' || res.status === 402) {
         hint = '\n\nHint: budget exceeded or endpoint requires a higher tier. Call `astroway_account_status` to check.';
-      } else if (code === 'INVALID_KEY' || res.status === 401) {
+      } else if (res.status === 401) {
         hint = '\n\nHint: API key invalid or revoked. Generate a new one at https://api.astroway.info/dashboard/keys.';
       }
       return { text: `Error ${res.status} (${code}): ${message}${hint}` };
@@ -435,7 +435,7 @@ server.registerTool(
   'astroway_cost_estimate',
   {
     title: 'Cost Estimate',
-    description: 'Estimate the credit cost of one or more endpoints WITHOUT invoking them. Returns total + per-endpoint breakdown with tier annotations. Useful when planning multi-step workflows: estimate first, ask user confirmation, then invoke. Cache TTL 5 min.',
+    description: 'Credit cost of one or more endpoints, without calling them: the total and a per-endpoint breakdown with the tier. Prices are cached for 5 minutes.',
     inputSchema: {
       // v0.10+ — F23: example arrays surfaced to MCP clients via Zod meta.
       // Compatible MCP clients render these as input suggestions / autocomplete.

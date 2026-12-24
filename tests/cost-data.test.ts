@@ -14,7 +14,7 @@ describe('costAnnotation', () => {
   it('adds premium warning when ≥ 1000', () => {
     const result = costAnnotation(5000, 'TIER_7');
     expect(result).toContain('⚠️ Premium');
-    expect(result).toContain('50% of free monthly');
+    expect(result).toContain('50% of the free monthly');
   });
   it('adds heavy warning at ≥ 250 (but not premium)', () => {
     const result = costAnnotation(250, 'TIER_5');

@@ -105,6 +105,19 @@ interface OpenAPIDoc {
 
 interface CostManifest {
   endpoints: Record<string, { tier: string; cost: number }>;
+  /** Free paths with their methods, '*' = any. Absent from an older API. */
+  free?: Record<string, string[]>;
+  /** What a path in neither list costs. */
+  default_cost?: number;
+}
+
+/** The price of one call; undefined only when the API did not say. */
+function priceOf(costs: CostManifest, path: string, method: string): { cost: number; tier?: string } | undefined {
+  const free = costs.free?.[path];
+  if (free && (free.includes('*') || free.includes(method))) return { cost: 0 };
+  const listed = costs.endpoints[path];
+  if (listed) return listed;
+  return costs.free && costs.default_cost !== undefined ? { cost: costs.default_cost } : undefined;
 }
 
 function sanitizeName(path: string): string {
@@ -167,9 +180,11 @@ const TIER_NAMES: Record<string, string> = {
  * human reading API docs; this is written for the model holding the tool
  * result, for the handful of endpoints where an empty field is exactly what
  * an LLM tends to paper over on its own. Keyed by request path.
+ * Facts about the answer only: the Claude directory rejects a description
+ * that tells the model how to behave.
  */
 const AGENT_GUARDRAILS: Record<string, string> = {
-  '/natal-texts': 'Keys with no text in the requested `lang` come back listed in `missing`, not in `texts`. Do not invent, translate or guess a replacement body for a key that comes back in `missing`; report it as unavailable.',
+  '/natal-texts': 'Keys with no text in the requested `lang` come back listed in `missing`, not in `texts`. No substitute text exists for those keys.',
 };
 
 function buildDescription(rawDesc: string, body: string | null, group: string, cost?: number, tier?: string, deprecated?: boolean, kind?: SchemaKind, endpointPath?: string, httpMethod?: string, required?: string[]): string {
@@ -178,25 +193,26 @@ function buildDescription(rawDesc: string, body: string | null, group: string, c
   // The REST route lets an agent match a tool to docs, find_endpoint results and SDK code.
   if (endpointPath) out += `\n[Endpoint: ${httpMethod ?? 'POST'} /v1${endpointPath}]`;
   if (required && required.length) out += `\n[Required: ${required.join(', ')}]`;
-  if (cost !== undefined) {
+  if (cost === 0) {
+    out += `\n[Cost: free]`;
+  } else if (cost !== undefined) {
     const tierLabel = tier && TIER_NAMES[tier] ? ` (${TIER_NAMES[tier]})` : '';
     const formatted = cost >= 1000 ? cost.toLocaleString('en-US') : String(cost);
     let costLine = `[Cost: ${formatted} credit${cost === 1 ? '' : 's'}${tierLabel}]`;
     if (cost >= 1000) {
       const pct = Math.round((cost / 10000) * 100);
-      costLine += ` ⚠️ Premium — ~${pct}% of free monthly budget. Confirm with user before invoking.`;
+      costLine += ` ⚠️ Premium — ~${pct}% of the free monthly budget per call.`;
     } else if (cost >= 250) {
-      costLine += ` ⚠️ Heavy — confirm with user before invoking.`;
+      costLine += ` ⚠️ Heavy: ~${Math.round((cost / 10000) * 100)}% of the free monthly budget per call.`;
     }
     out += `\n${costLine}`;
   } else {
-    // v0.10+ — F14: every tool gets an explicit cost line. Missing from the
-    // public manifest does NOT mean free; it usually means admin/premium-only
-    // and the cost is gated by the user's plan rather than per-endpoint.
+    // v0.10+ — F14: every tool gets an explicit cost line, also when the
+    // price table could not be read.
     out += `\n[Cost: see your plan — endpoint not in the public credit manifest]`;
   }
   if (deprecated) {
-    out += `\n[⚠️ DEPRECATED — will be removed in a future API version. Avoid using.]`;
+    out += `\n[⚠️ DEPRECATED — will be removed in a future API version.]`;
   }
   // v0.9.2+ — only include the example body for tools with the opaque
   // `body: z.record(unknown)` fallback. Typed and hand-written shapes already
@@ -505,7 +521,7 @@ async function main(): Promise<void> {
       kind = classifyFallback(path, body);
     }
 
-    const costInfo = costs.endpoints[path];
+    const costInfo = priceOf(costs, path, httpMethod);
     if (costInfo) costAnnotated++;
     const requiredFields = (ref?: string): string[] =>
       ref ? ((syntheticComponents[ref] ?? components[ref])?.required ?? []) : [];

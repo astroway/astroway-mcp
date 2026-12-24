@@ -14,9 +14,20 @@ describe('F14 — cost coverage parity', () => {
     expect(missing, missing.slice(0, 5).map((t) => t.name).join(',')).toHaveLength(0);
   });
 
+  it('no description tells the model how to behave', () => {
+    const told = /confirm with user|avoid using|ask (the )?user|before invoking/i;
+    expect(GENERATED_TOOLS.filter((t) => told.test(t.description)).map((t) => t.name)).toEqual([]);
+  });
+
+  it('a free path is called free, and none is both free and "see your plan"', () => {
+    const langs = GENERATED_TOOLS.find((t) => t.endpoint === '/translate/languages')!;
+    if (langs.cost === undefined) return; // price table unreachable on this build
+    expect(langs.description).toContain('[Cost: free]');
+    expect(GENERATED_TOOLS.filter((t) => t.cost === undefined).map((t) => t.name)).toEqual([]);
+  });
+
   it('tools without a manifest cost get the explicit fallback string', () => {
     const fallback = GENERATED_TOOLS.filter((t) => t.cost === undefined);
-    expect(fallback.length).toBeGreaterThan(0);
     for (const t of fallback) {
       expect(
         /\[Cost: see your plan — endpoint not in the public credit manifest\]/.test(t.description),
@@ -30,7 +41,7 @@ describe('F14 — cost coverage parity', () => {
     if (known.length === 0) return; // cost manifest may have been unreachable on this build
     for (const t of known) {
       expect(
-        /\[Cost: \d/.test(t.description),
+        (t.cost === 0 ? /\[Cost: free\]/ : /\[Cost: \d/).test(t.description),
         `${t.name} should show concrete credits`,
       ).toBe(true);
     }

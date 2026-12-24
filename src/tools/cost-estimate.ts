@@ -8,6 +8,8 @@ import { MCP_VERSION } from '../version.js';
 
 interface CostManifest {
   endpoints: Record<string, { tier: string; cost: number }>;
+  /** Free paths with their methods, '*' = any. */
+  free?: Record<string, string[]>;
 }
 
 let cached: CostManifest | null = null;
@@ -54,6 +56,7 @@ export interface CostEstimateResult {
 export function estimateOne(manifest: CostManifest, endpoint: string): CostEstimateResult {
   const normalized = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const entry = manifest.endpoints[normalized];
+  if (!entry && manifest.free?.[normalized]?.includes('*')) return { endpoint: normalized, found: true, cost: 0 };
   if (!entry) {
     return { endpoint: normalized, found: false };
   }
@@ -67,7 +70,7 @@ export function estimateOne(manifest: CostManifest, endpoint: string): CostEstim
     const pct = Math.round((entry.cost / 10000) * 100);
     result.warning = `Premium — ~${pct}% of free monthly budget per call`;
   } else if (entry.cost >= 250) {
-    result.warning = `Heavy — confirm with user before invoking`;
+    result.warning = `Heavy: ~${Math.round((entry.cost / 10000) * 100)}% of free monthly budget per call`;
   }
   return result;
 }

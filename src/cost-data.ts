@@ -24,7 +24,7 @@ export const TIER_TABLE: Record<string, TierMeta> = {
 };
 
 /** Format cost annotation for tool description.
- *  Returns string like "5 credits (Tier ½)" or "5,000 credits (Tier 7) ⚠️ Premium — confirm with user".
+ *  Returns string like "5 credits (Tier ½)" or "5,000 credits (Tier 7) ⚠️ Premium — ~50% of the free monthly budget per call.".
  */
 export function costAnnotation(cost: number, tierKey?: string): string {
   const tier = tierKey ? TIER_TABLE[tierKey] : null;
@@ -34,9 +34,9 @@ export function costAnnotation(cost: number, tierKey?: string): string {
   // Premium warning — Tier 6 (≥500) or anything ≥1000
   if (cost >= 1000) {
     const pctOfFreeMonthly = Math.round((cost / 10000) * 100);
-    line += ` ⚠️ Premium — ~${pctOfFreeMonthly}% of free monthly budget. Confirm with user before invoking.`;
+    line += ` ⚠️ Premium — ~${pctOfFreeMonthly}% of the free monthly budget per call.`;
   } else if (cost >= 250) {
-    line += ` ⚠️ Heavy — confirm with user before invoking.`;
+    line += ` ⚠️ Heavy: ~${Math.round((cost / 10000) * 100)}% of the free monthly budget per call.`;
   }
   return line;
 }
