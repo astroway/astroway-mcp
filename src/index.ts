@@ -11,7 +11,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
-import { GENERATED_TOOLS, TYPED_SCHEMAS, OUTPUT_SCHEMAS, type SchemaKind } from './tools.generated.js';
+import { GENERATED_TOOLS, TYPED_SCHEMAS, OUTPUT_SCHEMAS, type GeneratedTool, type SchemaKind } from './tools.generated.js';
 import { isTypedBodyWrapped } from './typed-body.js';
 import { deepOpenOutput } from './output-schema.js';
 import { REFERENCE_RESOURCES } from './resources.generated.js';
@@ -27,6 +27,8 @@ import { Logger, levelFromEnv } from './logger.js';
 import { parseArgs, printVersion, printHelp, listTools, findToolEndpoint, findToolMethod, findToolPathParams } from './cli.js';
 import { installKeepAliveAgent } from './http-agent.js';
 import { stdioInstructions } from './instructions.js';
+import { STARTER_TOOLS, CLOSED_GROUPS, toolSelection } from './starter.js';
+import { buildIndex, search, inputSchema, paramList } from './search.js';
 
 // Reuse TCP/TLS sockets across consecutive API calls (saves 30-50 ms per call).
 installKeepAliveAgent();
@@ -83,18 +85,15 @@ const LOG_LEVEL_INITIAL = process.env.LOG_LEVEL
 // MCP_FLAT_TOOLS=1 keeps the pre-v0.9 flat names for users who haven't migrated yet.
 const FLAT_TOOLS = process.env.MCP_FLAT_TOOLS === '1' || process.env.MCP_FLAT_TOOLS === 'true';
 
-// v1.0+ — subset registration. ASTROWAY_TOOL_GROUPS=western,vedic limits the
-// catalogue to tools whose prefix matches one of the listed groups. Unset =
-// register all 624. Lowercase, comma-separated, matches `astroway_<prefix>_*`.
-const TOOL_GROUPS_RAW = (process.env.ASTROWAY_TOOL_GROUPS ?? '').trim();
-const TOOL_GROUPS: ReadonlySet<string> | null = TOOL_GROUPS_RAW
-  ? new Set(TOOL_GROUPS_RAW.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
-  : null;
+// ASTROWAY_TOOL_GROUPS: unset = the starter list plus search, `all` = every tool, `western,vedic` = only tools
+// whose prefix `astroway_<prefix>_*` is listed, `starter,reports` = both.
+const SELECTION = toolSelection(process.env.ASTROWAY_TOOL_GROUPS);
+const TOOL_GROUPS = SELECTION.groups;
 
 // v1.0+ — skip groups that consume LLM credits (AI interpretations, AI reports,
 // daily/weekly horoscope text). Deterministic calculation tools stay enabled.
 const READONLY = process.env.ASTROWAY_READONLY === '1' || process.env.ASTROWAY_READONLY === 'true';
-const LLM_GROUPS: ReadonlySet<string> = new Set(['ai', 'horoscope', 'reports']);
+const LLM_GROUPS: ReadonlySet<string> = new Set(['ai', 'horoscope', 'reports', 'mcp']);
 
 // v1.1+ — discovery (lean) mode. ASTROWAY_DISCOVERY_MODE=1 registers ONLY two
 // meta-tools (astroway_find_tool + astroway_call_tool) instead of the full
@@ -104,6 +103,8 @@ const LLM_GROUPS: ReadonlySet<string> = new Set(['ai', 'horoscope', 'reports']);
 // Unset (default) keeps the fully-typed catalogue. Discovery supersedes
 // TOOL_GROUPS/READONLY (find_tool reaches the whole catalogue regardless).
 const DISCOVERY_MODE = process.env.ASTROWAY_DISCOVERY_MODE === '1' || process.env.ASTROWAY_DISCOVERY_MODE === 'true';
+
+const STARTER = !DISCOVERY_MODE && SELECTION.starter;
 
 const log = new Logger(LOG_LEVEL_INITIAL, process.env.LOG_FILE);
 
@@ -404,7 +405,7 @@ const server = new McpServer(
     // Inspector, etc.) can subscribe to logging notifications and call
     // logging/setLevel to dynamically change verbosity at runtime.
     capabilities: { logging: {} },
-    instructions: stdioInstructions(DISCOVERY_MODE),
+    instructions: stdioInstructions(DISCOVERY_MODE ? 'discovery' : STARTER ? 'starter' : 'listed'),
   },
 );
 log.attachMcp({ sendLoggingMessage: server.server.sendLoggingMessage.bind(server.server) });
@@ -486,57 +487,58 @@ function toolPrefix(prefixedName: string): string {
   return parts.length >= 2 ? parts[1].toLowerCase() : prefixedName.toLowerCase();
 }
 
-/** Input parameter names for a tool — used by find_tool so the agent knows
- *  what to pass to call_tool. */
-function discoveryInputKeys(tool: typeof GENERATED_TOOLS[number]): string[] {
-  const shape = tool.schemaKind === 'typed' && tool.typedRef
-    ? resolveTypedShape(tool.typedRef)
-    : SCHEMAS[tool.schemaKind];
-  return shape ? Object.keys(shape as Record<string, unknown>) : [];
+/* Beside the starter list, search and call reach computed tools only. Reports, streams, webhooks, branding and
+   model-written text spend or change something, so they run only when their group is listed on purpose. */
+const REACHABLE = STARTER
+  ? GENERATED_TOOLS.filter((t) => t.annotations.readOnlyHint && !t.annotations.openWorldHint && !CLOSED_GROUPS.has(toolPrefix(t.prefixedName)))
+  : GENERATED_TOOLS;
+
+const schemaOf = (tool: GeneratedTool) => inputSchema(
+  tool.schemaKind === 'typed' && tool.typedRef ? resolveTypedShape(tool.typedRef) : SCHEMAS[tool.schemaKind],
+  isTypedBodyWrapped(tool),
+);
+const shownName = (t: GeneratedTool) => (FLAT_TOOLS ? t.name : t.prefixedName);
+const byName = (list: readonly GeneratedTool[], name: string) => list.find((t) => t.name === name || t.prefixedName === name);
+
+function closedReason(tool: GeneratedTool): string {
+  const group = toolPrefix(tool.prefixedName);
+  return `${shownName(tool)} is outside the default set, which only computes: no generated text, reports, streams or account changes. `
+    + (READONLY && LLM_GROUPS.has(group) ? 'ASTROWAY_READONLY=1 keeps it off.' : TOOL_GROUPS?.has(group) ? 'It is already in the tool list: call it directly.'
+      : `To use it, set ASTROWAY_TOOL_GROUPS=starter,${group} for this server and restart it.`);
 }
 
-/** v1.1+ discovery (lean) mode — two meta-tools that let an agent reach the
- *  whole catalogue without registering 600+ tools up front. */
+/** Two meta-tools that let an agent reach the whole catalogue without registering 700 tools up front. */
 function registerDiscoveryTools(): void {
+  const index = buildIndex(REACHABLE);
+  const everything = buildIndex(GENERATED_TOOLS);
   server.registerTool(
     'astroway_find_tool',
     {
       title: 'Find tool',
-      description: 'Search the full AstroWay catalogue by keyword and return the best-matching tools with their one-line description and input parameter names. Use this to locate the right tool, then invoke it with astroway_call_tool. Example queries: "natal chart", "synastry compatibility", "vedic dasha", "solar arc", "tarot spread".',
+      description: 'Search the AstroWay catalogue by English keywords. Returns the best matches with a one-line description, parameter names (* marks required ones) and price. Given an exact tool name, returns its full description and the JSON schema of its arguments. Example queries: "navamsa", "zodiacal releasing", "solar arc", "lenormand spread".',
       inputSchema: {
-        query: z.string().describe('Keywords describing what you want, e.g. "secondary progressions" or "human design chart".'),
+        query: z.string().describe('English keywords, e.g. "secondary progressions", or one exact tool name for its argument schema.'),
         limit: z.number().int().min(1).max(25).optional().describe('Max results (default 8).'),
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ query, limit }) => {
-      const terms = String(query).toLowerCase().split(/\s+/).filter(Boolean);
-      const scored = GENERATED_TOOLS
-        .map((t) => {
-          /* A merged tool is found by what it covers ("personal year", "yogini") as well as by its own name. */
-          const covers = (t.pathParams ?? []).map((p) => new RegExp(`^${p}: (.*)$`, 'm').exec(t.description)?.[1] ?? '');
-          const name = [FLAT_TOOLS ? t.name : t.prefixedName, ...covers].join(' ').toLowerCase();
-          const desc = t.description.toLowerCase();
-          let score = 0;
-          for (const term of terms) {
-            if (name.includes(term)) score += 3;
-            else if (desc.includes(term)) score += 1;
-          }
-          return { t, score };
-        })
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, limit ?? 8);
-      if (scored.length === 0) {
-        return { content: [{ type: 'text' as const, text: `No tools matched "${query}". Try broader keywords (e.g. "chart", "transit", "tarot", "numerology").` }] };
-      }
-      const lines = scored.map(({ t }) => {
-        const regName = FLAT_TOOLS ? t.name : t.prefixedName;
-        const desc = t.description.split('\n')[0];
-        const keys = discoveryInputKeys(t);
-        return `• ${regName}\n  ${desc}\n  params: ${keys.length ? keys.join(', ') : '(none)'}`;
+      const say = (text: string) => ({ content: [{ type: 'text' as const, text }] });
+      const exact = byName(REACHABLE, query.trim());
+      if (exact) return say(`${shownName(exact)}\n\n${exact.description}\n\nArguments (JSON schema):\n${JSON.stringify(schemaOf(exact))}`);
+      const closedExact = byName(GENERATED_TOOLS, query.trim());
+      if (closedExact) return say(closedReason(closedExact));
+      const found = search(index, query);
+      /* A horoscope or a report is a common wish; without this the search would offer something else in silence. */
+      const closed = search(everything, query).slice(0, 5).filter((t) => !REACHABLE.includes(t));
+      const aside = closed.length ? `\n\nAlso matches, but not switched on:\n${closed.slice(0, 3).map((t) => `• ${closedReason(t)}`).join('\n')}` : '';
+      if (found.length === 0 && !aside) return say(`No tools matched "${query}". The catalogue is in English: try words such as "chart", "transit", "tarot", "numerology".`);
+      const shown = found.slice(0, limit ?? 8);
+      const lines = shown.map((t) => {
+        const notes = t.description.split('\n').filter((l) => l.startsWith('[Cost')).join(' ');
+        return `• ${shownName(t)}\n  ${t.description.split('\n')[0]}\n  params: ${paramList(schemaOf(t))}${notes ? `\n  ${notes}` : ''}`;
       });
-      return { content: [{ type: 'text' as const, text: `${scored.length} match(es) for "${query}":\n\n${lines.join('\n\n')}\n\nInvoke one with astroway_call_tool({ name, arguments }).` }] };
+      return say(`${shown.length} of ${found.length} matches for "${query}":\n\n${lines.join('\n\n')}\n\nRun one with astroway_call_tool({ name, arguments }). For nested or unclear arguments first call astroway_find_tool with the exact tool name.${aside}`);
     },
   );
 
@@ -544,15 +546,20 @@ function registerDiscoveryTools(): void {
     'astroway_call_tool',
     {
       title: 'Call tool',
-      description: 'Invoke any AstroWay tool by name (discover names with astroway_find_tool first). Returns the JSON result as text. Note: in discovery mode results are text-only — for validated structuredContent, register the tool directly (default mode, omit ASTROWAY_DISCOVERY_MODE).',
+      description: STARTER
+        ? 'Run a tool that is not in this list, by the exact name astroway_find_tool returned. Returns the JSON result as text and spends the credits that tool costs. Tools already in the list are called directly.'
+        : 'Invoke any AstroWay tool by name (discover names with astroway_find_tool first). Returns the JSON result as text.',
       inputSchema: {
-        name: z.string().describe('Exact tool name from astroway_find_tool, e.g. "astroway_western_chart".'),
+        name: z.string().describe('Exact tool name from astroway_find_tool.'),
         arguments: z.record(z.string(), z.any()).optional().describe('Arguments object for the tool (use the param names from astroway_find_tool).'),
       },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      /* Discovery mode also reaches reports and webhooks, so there it is no read-only call. */
+      annotations: { readOnlyHint: STARTER, destructiveHint: false, idempotentHint: STARTER, openWorldHint: false },
     },
     async ({ name, arguments: args }, extra) => {
-      const tool = GENERATED_TOOLS.find((t) => t.name === name || t.prefixedName === name);
+      const tool = byName(REACHABLE, name);
+      const closed = tool ? undefined : byName(GENERATED_TOOLS, name);
+      if (closed) return { content: [{ type: 'text' as const, text: closedReason(closed) }], isError: true };
       if (!tool) {
         return { content: [{ type: 'text' as const, text: `Unknown tool "${name}". Use astroway_find_tool to discover valid tool names.` }], isError: true };
       }
@@ -586,13 +593,13 @@ let registered = 2; // built-in count
 let outputRegistered = 0;
 let skippedByGroup = 0;
 let skippedByReadonly = 0;
-if (DISCOVERY_MODE) {
+if (DISCOVERY_MODE || STARTER) {
   registerDiscoveryTools();
   registered += 2;
 }
 for (const tool of (DISCOVERY_MODE ? [] : GENERATED_TOOLS)) {
   const prefix = toolPrefix(tool.prefixedName);
-  if (TOOL_GROUPS && !TOOL_GROUPS.has(prefix)) {
+  if (TOOL_GROUPS && !TOOL_GROUPS.has(prefix) && !(STARTER && STARTER_TOOLS.has(tool.prefixedName))) {
     skippedByGroup++;
     continue;
   }
@@ -672,7 +679,8 @@ export function notifyCatalogueChange(reason: string): void {
 
 const filtersDesc: string[] = [];
 if (DISCOVERY_MODE) filtersDesc.push('discovery=lean(find_tool+call_tool)');
-if (TOOL_GROUPS) filtersDesc.push(`groups=[${[...TOOL_GROUPS].sort().join(',')}]`);
+if (STARTER) filtersDesc.push('starter(set ASTROWAY_TOOL_GROUPS=all for every tool)');
+if (TOOL_GROUPS?.size) filtersDesc.push(`groups=[${[...TOOL_GROUPS].sort().join(',')}]`);
 if (READONLY) filtersDesc.push('readonly=true');
 const skippedTotal = skippedByGroup + skippedByReadonly;
 const filtersSummary = filtersDesc.length > 0

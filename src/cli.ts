@@ -30,6 +30,10 @@ USAGE
 ENVIRONMENT
   ASTROWAY_API_KEY     Required (and for --call). Get one at https://api.astroway.info/dashboard/sign-up
   ASTROWAY_BASE_URL    Override the API base URL (default: https://api.astroway.info/v1)
+  ASTROWAY_TOOL_GROUPS Tools to load: unset = the most used plus search over the rest, all = every tool,
+                       western,vedic = only these groups, starter,reports = the default plus a group
+  ASTROWAY_READONLY    1 = no tools that write text with a model
+  ASTROWAY_DISCOVERY_MODE  1 = only the search tools, over the whole catalogue
   LOG_LEVEL            silent | error (default) | warn | info | debug
   LOG_FILE             Path to append JSON-line log entries (in addition to stderr)
   ASTROWAY_VERBOSE     Legacy alias for LOG_LEVEL=debug (still respected for back-compat)

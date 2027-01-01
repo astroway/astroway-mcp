@@ -8,8 +8,8 @@ const registered = new Set(
 );
 
 describe('stdio instructions', () => {
-  it.each([false, true])('discovery mode %s names only tools the server registers', (discovery) => {
-    const text = stdioInstructions(discovery);
+  it.each(['discovery', 'starter', 'listed'] as const)('mode %s names only tools the server registers', (mode) => {
+    const text = stdioInstructions(mode);
     expect(text.length).toBeGreaterThan(300);
     const named = text.match(/\bastroway_[a-z_]+[a-z]\b/g) ?? [];
     expect(named.length).toBeGreaterThan(0);

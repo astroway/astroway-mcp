@@ -32,6 +32,7 @@ for (const discovery of ['0', '1']) {
           ASTROWAY_API_KEY: 'aw_test_probe',
           ASTROWAY_BASE_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}/v1`,
           ASTROWAY_DISCOVERY_MODE: discovery,
+          ASTROWAY_TOOL_GROUPS: 'reports',
         },
         stderr: 'ignore',
       }));

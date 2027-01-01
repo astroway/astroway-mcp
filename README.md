@@ -7,7 +7,7 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![MCP](https://img.shields.io/badge/MCP-1.0-purple.svg)](https://modelcontextprotocol.io)
 
-Tools are generated from the live [OpenAPI spec](https://api.astroway.info/v1/openapi.json), so every endpoint of the API is a tool, with its route and required fields in the description.
+Tools are generated from the live [OpenAPI spec](https://api.astroway.info/v1/openapi.json), so every endpoint of the API is a tool, with its route and required fields in the description. The package lists the most used ones and finds the rest on request.
 
 ---
 
@@ -152,39 +152,36 @@ Outgoing requests carry two identifying headers so the AstroWay backend can dist
 
 Neither header carries a session ID, machine fingerprint, or anything personal. They mirror standard HTTP `User-Agent` semantics: every CLI tool sends similar information already.
 
-### Subset registration (advanced)
+### Which tools load
 
-If you only use part of the catalogue, you can register a subset and keep your LLM context window lean:
+By default the server lists the tools people use most (natal chart, transits, synastry, returns, the calendar, place search, kundli, panchang, BaZi, Human Design, numerology, tarot and a few more) and two that open the rest of the catalogue:
 
-```jsonc
-{
-  "env": {
-    "ASTROWAY_API_KEY": "aw_live_...",
-    "ASTROWAY_TOOL_GROUPS": "western,vedic,relational",   // only these prefixes
-    "ASTROWAY_READONLY": "1"                               // skip ai/horoscope/reports (LLM-backed, costs credits)
-  }
-}
-```
+- **`astroway_find_tool(query, limit?)`** searches by English keywords and returns names, parameters (`*` marks required ones) and price. Given an exact tool name, it returns the JSON schema of the arguments.
+- **`astroway_call_tool(name, arguments?)`** runs a tool the search returned.
 
-Common groups: `western`, `vedic`, `tarot`, `numerology`, `hd` (Human Design), `relational` (synastry/composite/davison), `prognostics` (transits/progressions/returns), `aspects`, `horary`, `geo`, `chinese`, `bazi`, `mayan`, `iching`, `runes`, `geomancy`. Run `npx @astroway/mcp --list-tools` to inspect the full set; the boot-line `filters: …` field shows what was applied.
+A model picks better from a short list, and several clients refuse to load hundreds of tools. The search covers everything that computes. Tools that write text with a model, build reports, stream, or change webhooks and branding stay out until you list their group.
 
-`ASTROWAY_READONLY=1` skips the three groups that internally call an LLM (`ai`, `horoscope`, `reports`), useful when you want pure deterministic chart math without burning credits on text generation.
+Change the list with `ASTROWAY_TOOL_GROUPS`:
 
-### Discovery (lean) mode
+| Value | What loads |
+|---|---|
+| not set | the starter list and the search |
+| `starter,reports` | the starter list, the search and the groups you add |
+| `western,vedic,relational` | only these groups |
+| `all` | every tool, as versions before 2.0 did |
 
-If your agent hits context or tool-count limits with the full catalogue, set `ASTROWAY_DISCOVERY_MODE=1`. Instead of registering 600+ tools up front, the server exposes just two meta-tools:
+Main groups: `western`, `vedic`, `tarot`, `numerology`, `hd` (Human Design), `relational` (synastry, composite, davison), `prognostics` (transits, progressions, returns), `calendar`, `aspects`, `dignities`, `hellenistic`, `horary`, `geo`, `render`, `chinese`, `bazi`, `ziwei`, `mayan`, `iching`, `runes`, `geomancy`. Outside the search by default: `ai`, `horoscope`, `mcp`, `reports`, `stream`, `webhooks`, `whitelabel`. `npx @astroway/mcp --list-tools` prints the full set; the second word of a name is its group.
 
-- **`astroway_find_tool(query, limit?)`**: keyword-search the whole catalogue; returns the best-matching tools with their one-line description and input parameter names.
-- **`astroway_call_tool(name, arguments?)`**: invoke any tool the search surfaced.
+`ASTROWAY_READONLY=1` turns off the groups that write text with a language model (`ai`, `horoscope`, `mcp`, `reports`), even when they are listed.
 
-The agent discovers the right tool on demand, then calls it, reaching the entire catalogue from a two-tool footprint.
+`ASTROWAY_DISCOVERY_MODE=1` leaves only the two search tools and the two account tools, and lets them reach the whole catalogue, reports and webhooks included. It overrides both settings above.
 
-Trade-off: a tool dispatched through `astroway_call_tool` returns its result as **text only**. A runtime-dispatched call cannot declare a per-call `outputSchema`, so it can't carry the validated `structuredContent` that directly-registered tools provide. Leave `ASTROWAY_DISCOVERY_MODE` unset (the default) when you want typed structured output; use it when tool-count pressure matters more. Discovery supersedes `ASTROWAY_TOOL_GROUPS` / `ASTROWAY_READONLY`.
+A tool run through `astroway_call_tool` answers with JSON text. A tool in the list also returns validated `structuredContent`.
 
 ### Stability
 
 - **Catalogue is frozen for the duration of a session.** The whole catalogue (tools, prompts and resources) is baked into the published npm package and do not change at runtime. (The MCP `listChanged` capability is advertised by the SDK, but no `*/list_changed` notification is ever emitted by this build. If your client caches the catalogue after the first `tools/list` it will stay correct for the whole connection.)
-- **Tool identifiers are stable inside a major version.** A name shipped under `astroway_<group>_<tool>` won't be renamed or removed within the same `v0.x` minor without a deprecation note in `CHANGELOG.md`. Across major bumps (`v1` → `v2`) any breaking change is announced and the legacy escape (`MCP_FLAT_TOOLS=1`) carries you across one minor.
+- **Tool identifiers are stable inside a major version.** A name shipped under `astroway_<group>_<tool>` won't be renamed or removed within the same major without a deprecation note in `CHANGELOG.md`. Across major bumps (`v1` → `v2`) any breaking change is announced and the legacy escape (`MCP_FLAT_TOOLS=1`) carries you across one minor.
 - **Tool input shape is stable inside a minor version.** Tightening (regex, range, enum) ships in patches; adding required fields requires a minor bump.
 - **Refresh the catalogue by reinstalling.** `npm i -g @astroway/mcp@latest` (or the `npx -y @astroway/mcp` form already in your client config) pulls the current set on the next start.
 
@@ -258,7 +255,7 @@ After connecting the server, try these in Claude Desktop:
 **Human Design**
 > What's the Human Design type, strategy and authority for someone born 1990-03-15 14:30 Kyiv (50.45 30.52 UTC+2)? List their defined centers and incarnation cross.
 
-**Chart-grounded chat**
+**Chart-grounded chat** (needs `ASTROWAY_TOOL_GROUPS=starter,mcp`)
 > Using astroway_mcp_ai_chat, ask what my Saturn placement means. Born 1990-03-15 14:30 Kyiv (50.45 30.52 UTC+2). The answer should quote the house and the aspect orbs it is based on.
 
 ---
